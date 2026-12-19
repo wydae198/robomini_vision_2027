@@ -82,6 +82,8 @@ class Observer(Node):
         self.tracker = Tracker()
         self.last_shot = -1.
         self.frame = 0
+        self.video = None
+        self.begin = None
         self.ready = 0
         self.folder = Path(args.out)
         self.folder.mkdir(parents=True,exist_ok=True)
@@ -142,6 +144,23 @@ class Observer(Node):
                 cv.imwrite(str(self.folder/f'view_{t:.3f}.png'),hud)
         if self.frame==1:
             cv.imwrite(str(self.folder/'input.png'),frame)
+        if self.begin is None:
+            self.begin = time.monotonic()
+        if self.args.record or self.args.preview:
+            fps = (self.frame-1)/max(.001,time.monotonic()-self.begin)
+            text = f'Gazebo   {msg.width}x{msg.height}    t={t:.3f}s   frame {self.frame}   {fps:.1f} fps'
+            cv.putText(hud,text,(12,26),0,.60,(90,70,10),2,cv.LINE_AA)
+        if self.args.record:
+            if self.video is None:
+                self.video = cv.VideoWriter(str(self.folder/'preview.avi'),
+                    cv.VideoWriter_fourcc(*'MJPG'),60.,(msg.width,msg.height))
+                if not self.video.isOpened():
+                    raise RuntimeError('MJPG unavailable')
+            self.video.write(hud)
+        if self.args.limit and self.frame >= self.args.limit:
+            cv.imwrite(str(self.folder/'last.png'),hud)
+            print('frames:',self.frame,flush=True)
+            raise KeyboardInterrupt
         if self.args.preview:
             cv.imshow('Robomini | Gazebo',hud)
             if cv.waitKey(1)&255==27:
@@ -151,6 +170,8 @@ class Observer(Node):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--sim',action='store_true',help='publish only in isolated Gazebo domain 127')
+    p.add_argument('--record',action='store_true',help='write annotated MJPG at nominal 60 Hz')
+    p.add_argument('--limit',type=int,default=0)
     p.add_argument('--preview',action='store_true')
     p.add_argument('--side',choices=['blue','red'],default='blue')
     p.add_argument('--out',default='runs/sim')
@@ -165,6 +186,8 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        if node.video is not None:
+            node.video.release()
         node.log.close()
         node.destroy_node()
         rclpy.try_shutdown()
